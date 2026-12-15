@@ -790,6 +790,30 @@ inline void RadixSortLSDPowerOf2Radix_unsigned_TwoPhase_DeRandomize(unsigned* a,
 }
 
 // LSD Radix Sort - stable (LSD has to be, and this may preclude LSD Radix from being able to be in-place)
+//template< unsigned Threshold = 100 >
+inline void RadixSortLSDPowerOf2Radix_unsigned_TwoPhase_DeRandomize(unsigned* a, unsigned* b, size_t start_index, size_t length)
+{
+	const unsigned Threshold = 100;	// Threshold of when to switch to using Insertion Sort
+	const unsigned BitsPerDigit = 8;
+	const unsigned PowerOfTwoRadix = 1 << BitsPerDigit;
+	// Create bit-mask and shift right amount
+	unsigned long shiftRightAmount = 0;
+	unsigned bitMask = (unsigned)(((unsigned)(PowerOfTwoRadix - 1)) << shiftRightAmount);	// bitMask controls/selects how many and which bits we process at a time
+
+	// The beauty of using template arguments instead of function parameters for the Threshold and Log2ofPowerOfTwoRadix is
+	// they are not pushed on the stack and are treated as constants, but local.
+	if (length >= Threshold) {
+		_RadixSortLSD_StableUnsigned_PowerOf2Radix_TwoPhase_DeRandomize< BitsPerDigit >(a + start_index, b + start_index, length - 1, bitMask, shiftRightAmount);
+	}
+	else {
+		// TODO: Substitute Merge Sort, as it will get rid off the for loop, since it's internal to MergeSort
+		insertionSortSimilarToSTLnoSelfAssignment(a + start_index, length);
+		for (unsigned long j = 0; j < length; j++)	// copy from input array to the destination array
+			b[j + start_index] = a[j + start_index];
+	}
+}
+
+// LSD Radix Sort - stable (LSD has to be, and this may preclude LSD Radix from being able to be in-place)
 template< unsigned BitsPerDigit = 8, unsigned Threshold = 100 >
 inline void RadixSortLSDPowerOf2Radix_Nbit_TwoPhase_DeRandomize(unsigned* a, unsigned* b, size_t a_size)
 {
