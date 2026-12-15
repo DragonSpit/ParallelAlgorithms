@@ -201,10 +201,12 @@
     <ClCompile Include="RadixPartition.h" />
     <ClCompile Include="RadixPartitionBenchmark.cpp" />
     <ClCompile Include="RadixSelect.h" />
+    <ClCompile Include="RadixSelectAndPartitionParallel.h" />
     <ClCompile Include="RadixSelectBenchmark.cpp" />
     <ClCompile Include="RadixSortLsdBenchmark.cpp" />
     <ClCompile Include="ParallelQuickSort.cpp" />
     <ClCompile Include="RadixSortMsdBenchmark.cpp" />
+    <ClCompile Include="RadixSortQuantilePartitionParallel.h" />
     <ClCompile Include="StdParallelSortMemoryLeakDemo.cpp" />
     <ClCompile Include="SumBenchmark.cpp" />
   </ItemGroup>

@@ -534,6 +534,24 @@ inline void RadixSortLSDPowerOf2Radix_unsigned_TwoPhase(unsigned* a, unsigned* b
 	}
 }
 
+// LSD Radix Sort - stable (LSD has to be, and this may preclude LSD Radix from being able to be in-place)
+inline void RadixSortLSDPowerOf2Radix_unsigned_TwoPhase(unsigned* a, unsigned* b, size_t start_index, size_t a_size)
+{
+	const unsigned long Threshold = 10;	// Threshold of when to switch to using Insertion Sort
+	unsigned long shiftRightAmount = 0;
+
+	// The beauty of using template arguments instead of function parameters for the Threshold and Log2ofPowerOfTwoRadix is
+	// they are not pushed on the stack and are treated as constants, but local.
+	if (a_size >= Threshold) {
+		_RadixSortLSD_StableUnsigned_PowerOf2RadixScalar_TwoPhase(a + start_index, b + start_index, a_size - 1, shiftRightAmount);
+	}
+	else {
+		// TODO: Substitute Merge Sort, as it will get rid off the for loop, since it's internal to MergeSort
+		insertionSortSimilarToSTLnoSelfAssignment(a + start_index, a_size);
+		std::copy(a + start_index, a + start_index + a_size, b + start_index);
+	}
+}
+
 // Permute phase of LSD Radix Sort with de-randomized write memory accesses
 // Derandomizes system memory accesses by buffering all Radix bin accesses, turning 256-bin random memory writes into sequential writes
 // Also implements an optimization for constant arrays, which avoids loop dependency of incrementing through memory/array access.
