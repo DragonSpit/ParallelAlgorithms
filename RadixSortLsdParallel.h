@@ -106,12 +106,12 @@ namespace ParallelAlgorithms
 	}
 
 	template< unsigned PowerOfTwoRadix, unsigned Log2ofPowerOfTwoRadix >
-	inline size_t** ComputeStartOfBinsPar(unsigned* inArray, size_t size, size_t workQuanta, size_t numberOfQuantas, unsigned digit, size_t parallelThreshold = 16 * 1024)
+	inline size_t** ComputeStartOfBinsPar(unsigned* inArray, size_t startIndex, size_t size, size_t workQuanta, size_t numberOfQuantas, unsigned digit, size_t parallelThreshold = 16 * 1024)
 	{
 		unsigned NumberOfBins = PowerOfTwoRadix;
 
 		//unsigned long** count = HistogramByteComponentsAcrossWorkQuantasQC<PowerOfTwoRadix, Log2ofPowerOfTwoRadix>(inArray, 0, size - 1, workQuanta, quanta, digit);
-		size_t** count = ParallelAlgorithms::HistogramByteComponentsQCPar<PowerOfTwoRadix, Log2ofPowerOfTwoRadix>(inArray, 0, size - 1, workQuanta, numberOfQuantas, digit, parallelThreshold);
+		size_t** count = ParallelAlgorithms::HistogramByteComponentsQCPar<PowerOfTwoRadix, Log2ofPowerOfTwoRadix>(inArray, startIndex, size - 1, workQuanta, numberOfQuantas, digit, parallelThreshold);
 
 		parallelThreshold = 0;
 
@@ -211,6 +211,124 @@ namespace ParallelAlgorithms
 #endif
 	}
 
+	// Sort an array based on a single digit, using a parallel implementation of LSD Radix Sort, with de-randomized writes to memory.
+	// Useful for several Radix-based algorithms, such as Radix Sort and Radix Select and Radix Partition Sort.
+	template< unsigned long PowerOfTwoRadix, unsigned long Log2ofPowerOfTwoRadix >
+	inline size_t** SortRadixBasedOnOneDigitPar(unsigned* inputArray, unsigned* workArray, size_t startIndex, size_t length, unsigned bitMask, int shiftRightAmount, int digit, size_t quanta, size_t ParallelWorkQuantum = 64 * 1024)
+	{
+		//unsigned int numberOfCores = std::thread::hardware_concurrency();
+		const size_t NumberOfBins = PowerOfTwoRadix;
+		// Setup de-randomization buffers for writes during the permutation phase
+		const size_t BufferDepth = 64;
+		unsigned** bufferDerandomize = static_cast<unsigned**>(operator new[](sizeof(unsigned*)* quanta, (std::align_val_t)(64)));
+		for (size_t q = 0; q < quanta; q++)
+			bufferDerandomize[q] = static_cast<unsigned*>(operator new[](sizeof(unsigned)* NumberOfBins* BufferDepth, (std::align_val_t)(64)));
+
+		size_t** bufferIndex = static_cast<size_t**>(operator new[](sizeof(size_t*)* quanta, (std::align_val_t)(64)));
+		for (size_t q = 0; q < quanta; q++)
+		{
+			bufferIndex[q] = static_cast<size_t*>(operator new[](sizeof(size_t)* NumberOfBins, (std::align_val_t)(64)));
+			bufferIndex[q][0] = 0;
+			for (size_t b = 1; b < NumberOfBins; b++)
+				bufferIndex[q][b] = bufferIndex[q][b - 1] + BufferDepth;
+		}
+		//unsigned long* bufferIndexEnd = new(std::align_val_t{ 64 }) unsigned long[NumberOfBins];
+		size_t* bufferIndexEnd = static_cast<size_t*>(operator new[](sizeof(size_t)* NumberOfBins, (std::align_val_t)(64)));
+		bufferIndexEnd[0] = BufferDepth;									// non-inclusive
+		for (size_t b = 1; b < NumberOfBins; b++)
+			bufferIndexEnd[b] = bufferIndexEnd[b - 1] + BufferDepth;
+		// End of de-randomization buffers setup
+
+		// Use TPL ideas from https://docs.microsoft.com/en-us/dotnet/standard/parallel-programming/task-based-asynchronous-programming
+
+		//const auto startTime_0 = high_resolution_clock::now();
+		size_t** startOfBin = ParallelAlgorithms::ComputeStartOfBinsPar<PowerOfTwoRadix, Log2ofPowerOfTwoRadix>(inputArray, 0, length, ParallelWorkQuantum, quanta, digit);
+		//const auto endTime_0 = high_resolution_clock::now();
+		//print_results("Parallel Radix Sort LSD/ComputeStartOfBinsPar: ", startTime_0, endTime_0);
+		size_t** startOfBinCopy = new size_t * [quanta];     // start of bin for each parallel work item
+		for (size_t q = 0; q < quanta; q++)
+		{
+			startOfBinCopy[q] = new size_t[NumberOfBins];
+			for (unsigned b = 0; b < NumberOfBins; b++)
+				startOfBinCopy[q][b] = startOfBin[q][b];
+		}
+		if (length == 0)
+			return startOfBinCopy;
+
+		size_t numberOfFullQuantas = length / ParallelWorkQuantum;
+		size_t q;
+		//cout << "NumberOfQuantas = " << quanta << "   NumberOfFullQuantas = " << numberOfFullQuantas << endl;
+#if 0
+		// Single core version of the algorithm
+		for (q = 0; q < numberOfFullQuantas; q++)
+		{
+			size_t startIndex = q * ParallelWorkQuantum;
+			size_t   endIndex = startIndex + ParallelWorkQuantum;	// non-inclusive
+
+			_RadixSortLSD_StableUnsigned_PowerOf2Radix_PermuteDerandomizedNew<PowerOfTwoRadix, Log2ofPowerOfTwoRadix, BufferDepth>(
+				inputArray, workArray, q, startOfBin, startIndex, endIndex, bitMask, shiftRightAmount, bufferIndex, bufferDerandomize, bufferIndexEnd);
+		}
+		if (quanta > numberOfFullQuantas)      // last partially filled workQuanta
+		{
+			size_t startIndex = q * ParallelWorkQuantum;
+			size_t   endIndex = inputSize;									// non-inclusive
+			_RadixSortLSD_StableUnsigned_PowerOf2Radix_PermuteDerandomizedNew<PowerOfTwoRadix, Log2ofPowerOfTwoRadix, BufferDepth>(
+				inputArray, workArray, q, startOfBin, startIndex, endIndex, bitMask, shiftRightAmount, bufferIndex, bufferDerandomize, bufferIndexEnd);
+		}
+#else
+		// Multi-core version of the algorithm
+#if defined(USE_PPL)
+		Concurrency::task_group g;
+#else
+		tbb::task_group g;
+#endif
+		//const auto startTime_1 = high_resolution_clock::now();
+		for (q = 0; q < numberOfFullQuantas; q++)
+		{
+			size_t startIndex = q * ParallelWorkQuantum;
+			size_t   endIndex = startIndex + ParallelWorkQuantum;	// non-inclusive
+			g.run([=] {																// important to not pass by reference, as all tasks will then get the same/last value
+				_RadixSortLSD_StableUnsigned_PowerOf2Radix_PermuteDerandomizedNew<PowerOfTwoRadix, Log2ofPowerOfTwoRadix>(
+					inputArray, workArray, q, startOfBin, startIndex, endIndex, PowerOfTwoRadix - 1, shiftRightAmount, bufferIndex, bufferDerandomize, bufferIndexEnd, BufferDepth);
+				});
+		}
+		if (quanta > numberOfFullQuantas)      // last partially filled workQuantum
+		{
+			size_t startIndex = q * ParallelWorkQuantum;
+			size_t   endIndex = length;									// non-inclusive
+			g.run([=] {
+				_RadixSortLSD_StableUnsigned_PowerOf2Radix_PermuteDerandomizedNew<PowerOfTwoRadix, Log2ofPowerOfTwoRadix>(
+					inputArray, workArray, q, startOfBin, startIndex, endIndex, PowerOfTwoRadix - 1, shiftRightAmount, bufferIndex, bufferDerandomize, bufferIndexEnd, BufferDepth);
+				});
+		}
+		g.wait();
+		//const auto endTime_1 = high_resolution_clock::now();
+		//print_results("Parallel Radix Sort LSD/PermuteDerandomizeNew: ", startTime_1, endTime_1);
+#endif
+		unsigned* tmp = inputArray;       // swap input and output arrays
+		inputArray = workArray;
+		workArray = tmp;
+
+		for (q = 0; q < quanta; q++)
+			delete[] startOfBin[q];
+		delete[] startOfBin;
+		//	if (outputArrayHasResult)
+		//		for (unsigned long current = 0; current < inputSize; current++)		// copy from output array into the input array
+		//			inputArray[current] = workArray[current];						// TODO: memcpy will most likely be faster
+		//::operator delete[](bufferIndexEnd, std::align_val_t{ 64 });
+		::operator delete[](bufferIndexEnd, std::align_val_t{ 64 });
+
+		for (size_t q = 0; q < quanta; q++)
+			::operator delete[](bufferIndex[q], std::align_val_t{ 64 });
+		::operator delete[](bufferIndex, std::align_val_t{ 64 });
+
+		for (size_t q = 0; q < quanta; q++)
+			::operator delete[](bufferDerandomize[q], std::align_val_t{ 64 });
+		::operator delete[](bufferDerandomize, std::align_val_t{ 64 });
+
+		return startOfBinCopy;
+	}
+
 	// This method is referenced in the Parallel LSD Radix Sort section of Practical Parallel Algorithms Book.
 	template< unsigned long PowerOfTwoRadix, unsigned long Log2ofPowerOfTwoRadix >
 	inline void SortRadixInnerPar(unsigned* inputArray, unsigned* workArray, size_t inputSize, size_t ParallelWorkQuantum = 64 * 1024)
@@ -253,7 +371,7 @@ namespace ParallelAlgorithms
 		while (bitMask != 0)    // end processing digits when all the mask bits have been processed and shifted out, leaving no bits set in the bitMask
 		{
 			//const auto startTime_0 = high_resolution_clock::now();
-			size_t** startOfBin = ComputeStartOfBinsPar<PowerOfTwoRadix, Log2ofPowerOfTwoRadix>(inputArray, inputSize, ParallelWorkQuantum, quanta, digit);
+			size_t** startOfBin = ComputeStartOfBinsPar<PowerOfTwoRadix, Log2ofPowerOfTwoRadix>(inputArray, 0, inputSize, ParallelWorkQuantum, quanta, digit);
 			//const auto endTime_0 = high_resolution_clock::now();
 			//print_results("Parallel Radix Sort LSD/ComputeStartOfBinsPar: ", startTime_0, endTime_0);
 
@@ -336,7 +454,7 @@ namespace ParallelAlgorithms
 	}
 
 	// LSD Radix Sort - stable (LSD has to be, and this may preclude LSD Radix from being able to be in-place)
-	// Result is returned in "a", whereas "b" is used a temporary working buffer.
+	// Result is returned in "a". Allocates "b" array of the same size as "a" array for a temporary working buff.
 	inline void SortRadixPar(unsigned* a, size_t a_size, size_t parallelThreshold = 64 * 1024)
 	{
 		const size_t Threshold = 100;	// Threshold of when to switch to using Insertion Sort
