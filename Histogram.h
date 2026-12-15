@@ -26,6 +26,7 @@ inline size_t* HistogramByteComponents(unsigned inArray[], size_t l, size_t r)
 	return count;
 }
 
+// l is inclusing and r is exclusive
 inline size_t* HistogramOneByteComponent(unsigned inArray[], size_t l, size_t r, unsigned shiftAmount)
 {
 	const unsigned BitsPerDigit = 8;
